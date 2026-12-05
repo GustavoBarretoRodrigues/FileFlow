@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import sys
 
+from file_organizer.branding import LEGACY_STARTUP_VALUE, STARTUP_VALUE
+
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-_VALUE_NAME = "FileOrganizer"
+_VALUE_NAME = STARTUP_VALUE
 
 
 def build_command() -> str:
@@ -39,6 +41,10 @@ class WindowsStartup:
             raise OSError("Disponível apenas no Windows.")
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            try:  # remove o valor do nome antigo (desenvolvimento), se existir
+                winreg.DeleteValue(key, LEGACY_STARTUP_VALUE)
+            except FileNotFoundError:
+                pass
             if enabled:
                 winreg.SetValueEx(key, _VALUE_NAME, 0, winreg.REG_SZ, build_command())
             else:

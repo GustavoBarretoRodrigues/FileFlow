@@ -25,7 +25,9 @@ from file_organizer.domain.errors import FileOrganizerError
 from file_organizer.domain.report import OrganizationReport
 from file_organizer.domain.watched import WatchedFolder
 from file_organizer.domain.strategies import OrganizationStrategy
-from file_organizer.infrastructure.logging_setup import log_file_path
+from file_organizer import __version__
+from file_organizer.branding import APP_NAME
+from file_organizer.infrastructure.logging_setup import app_data_dir, log_file_path
 from .categories_dialog import CategoriesDialog
 from .history_dialog import HistoryDialog
 from .monitor_bridge import MonitorBridge
@@ -68,7 +70,7 @@ class MainWindow(QMainWindow):
         self._organize_uc = organize_uc
         self._worker: OrganizeWorker | None = None
         self._running = False
-        self.setWindowTitle("File Organizer")
+        self.setWindowTitle("FileFlow")
         self.resize(820, 640)
         self._build_ui()
         self._build_menu()
@@ -202,7 +204,7 @@ class MainWindow(QMainWindow):
     def _selected_folder(self) -> Path | None:
         text = self.path_edit.text().strip()
         if not text:
-            QMessageBox.information(self, "File Organizer", "Selecione uma pasta primeiro.")
+            QMessageBox.information(self, "FileFlow", "Selecione uma pasta primeiro.")
             return None
         return Path(text)
 
@@ -226,6 +228,9 @@ class MainWindow(QMainWindow):
         settings_action.setShortcut(QKeySequence("Ctrl+,"))
         monitor_action = menu.addAction("Monitoramento de pastas...", self._open_monitor)
         monitor_action.setShortcut(QKeySequence("Ctrl+M"))
+        help_menu = self.menuBar().addMenu("A&juda")
+        help_menu.addAction("Abrir pasta de dados e logs", self._open_data_dir)
+        help_menu.addAction(f"Sobre o {APP_NAME}", self._about)
 
     def _refresh_preview_if_possible(self) -> None:
         if self.path_edit.text().strip():
@@ -324,12 +329,25 @@ class MainWindow(QMainWindow):
             self.hide()
             if not self._tray_hint_shown:
                 self._tray_hint_shown = True
-                self._tray.notify("O File Organizer continua monitorando em segundo plano. "
+                self._tray.notify("O FileFlow continua monitorando em segundo plano. "
                                   "Use o ícone da bandeja para abrir ou sair.")
             return
         self._monitor.stop_all()
         event.accept()
         QApplication.quit()
+
+    def _open_data_dir(self) -> None:
+        try:
+            os.startfile(str(app_data_dir()))  # type: ignore[attr-defined]  # Windows
+        except (OSError, AttributeError):
+            QMessageBox.information(self, APP_NAME, f"Pasta de dados:\n{app_data_dir()}")
+
+    def _about(self) -> None:
+        QMessageBox.about(
+            self, f"Sobre o {APP_NAME}",
+            f"<h3>{APP_NAME} {__version__}</h3>"
+            "<p>Organiza seus arquivos automaticamente, com histórico, desfazer e backup.</p>"
+            f"<p><small>Dados e logs: {app_data_dir()}</small></p>")
 
     def _undo_run(self, run_id: int) -> None:
         run = self._history.get_run(run_id)
@@ -397,7 +415,7 @@ class MainWindow(QMainWindow):
         self.status.setText(
             f"{plan.total} arquivo(s) a organizar, {len(plan.ignored)} ignorado(s) ou já no lugar.")
         if plan.total == 0 and not quiet:
-            QMessageBox.information(self, "File Organizer", "Não há arquivos para organizar.")
+            QMessageBox.information(self, "FileFlow", "Não há arquivos para organizar.")
 
     def _run(self) -> None:
         folder = self._selected_folder()

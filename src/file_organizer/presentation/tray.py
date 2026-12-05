@@ -12,12 +12,14 @@ class TrayController(QObject):
     def __init__(self, window: QWidget, on_open: Callable[[], None],
                  on_monitoring_toggled: Callable[[bool], None], on_quit: Callable[[], None]):
         super().__init__(window)
-        icon = QApplication.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+        icon = QApplication.windowIcon()
+        if icon.isNull():  # sem o icone do app (ex.: execucao parcial): usa o padrao do sistema
+            icon = QApplication.style().standardIcon(QStyle.StandardPixmap.SP_DirIcon)
         self._on_open = on_open
         self._tray = QSystemTrayIcon(icon, window)
-        self._tray.setToolTip("File Organizer")
+        self._tray.setToolTip("FileFlow")
         self._menu = QMenu()
-        self._menu.addAction("Abrir File Organizer").triggered.connect(lambda: on_open())
+        self._menu.addAction("Abrir FileFlow").triggered.connect(lambda: on_open())
         self._monitor_action = self._menu.addAction("Monitoramento ativo")
         self._monitor_action.setCheckable(True)
         self._monitor_action.toggled.connect(on_monitoring_toggled)
@@ -40,4 +42,4 @@ class TrayController(QObject):
     def notify(self, text: str, warning: bool = False) -> None:
         icon = (QSystemTrayIcon.MessageIcon.Warning if warning
                 else QSystemTrayIcon.MessageIcon.Information)
-        self._tray.showMessage("File Organizer", text, icon, 6000)
+        self._tray.showMessage("FileFlow", text, icon, 6000)

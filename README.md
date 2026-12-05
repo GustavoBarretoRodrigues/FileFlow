@@ -1,30 +1,34 @@
-# File Organizer (MVP)
+# FileFlow
 
-Organiza arquivos de uma pasta em subpastas por extensão.
+Organiza arquivos automaticamente (por extensão, categoria ou regras), com histórico, desfazer,
+backup e monitoramento de pastas em tempo real. Windows, 100% offline.
 
-## Executar
+O código-fonte usa o pacote interno `file_organizer` (nome histórico do projeto); o produto é **FileFlow**.
+
+## Desenvolvimento
 ```
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-set PYTHONPATH=src
+pip install -e .
 python -m file_organizer.main
-```
-## Testes
-```
 pytest
 ```
-## Empacotar (Windows)
-```
-pip install pyinstaller
-pyinstaller --noconsole --name FileOrganizer --paths src src/file_organizer/main.py
-```
 
-## Monitoramento em tempo real (Fase 4)
-- Ferramentas > Monitoramento de pastas (Ctrl+M): adicione pastas e escolha modo, subpastas e backup.
-- Arquivos novos so sao organizados depois de ficarem "parados" (padrao 5 s) e fora de uso;
-  temporarios (.crdownload, .tmp...) sao ignorados.
-- Cada organizacao automatica entra no Historico (origem "Automatica") e pode ser desfeita.
-- Fechar a janela mantem o monitoramento na bandeja (configuravel). Use o icone para abrir ou sair.
-- Ferramentas > Configuracoes: iniciar com o Windows (em segundo plano), notificacoes, bandeja.
-- Dependencia: `pip install -r requirements.txt` (inclui watchdog).
+## Funcionalidades
+- Organização por extensão, por categoria (com subpastas por extensão opcionais) e por regras (E/OU)
+- Subpastas, filtros e simulação ("Simular apenas")
+- Histórico de execuções e desfazer, com backup opcional antes de mover
+- Monitoramento em tempo real (Watchdog), bandeja do sistema e início com o Windows
+- Autoteste do executável: `FileFlow.exe --selftest --selftest-out resultado.txt`
+
+## Gerar o instalador
+Veja [BUILD.md](BUILD.md). Resumo: `packaging\build.bat`.
+
+## Estrutura
+```
+assets/        ícone (.ico/.png) e arte-fonte
+packaging/     spec do PyInstaller, script do Inno Setup, build.ps1
+src/file_organizer/   domain · application · infrastructure · presentation
+tests/         unit · integration
+```
