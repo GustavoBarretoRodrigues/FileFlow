@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Protocol, Sequence
+from typing import Callable, Iterable, Protocol, Sequence
 
-from file_organizer.domain.entities import FileItem
+from file_organizer.domain.entities import FileItem, FileProbe
 from file_organizer.domain.history import OperationRecord, RunRecord
 from file_organizer.domain.report import OrganizationReport
 from file_organizer.domain.rules import Rule
 from file_organizer.domain.settings import AppSettings
+from file_organizer.domain.watched import WatchedFolder
 
 
 class FileSystemPort(Protocol):
@@ -23,6 +24,11 @@ class FileSystemPort(Protocol):
         """Remove pastas vazias (e ancestrais que ficarem vazios) sem sair de stop_at."""
         ...
     def exists(self, path: Path) -> bool: ...
+    def stat_file(self, path: Path, root: Path) -> FileItem | None:
+        """FileItem de um arquivo avulso (None se nao existir, nao for arquivo comum,
+        for link ou estiver dentro de pasta ignorada de root)."""
+        ...
+    def probe(self, path: Path) -> FileProbe: ...
     def restore_file(self, src: Path, original: Path, copy: bool = False) -> tuple[Path, bool]:
         """Devolve src ao caminho original (recria pastas). Se o local estiver ocupado,
         usa outro nome. Retorna (caminho_final, foi_renomeado)."""
@@ -54,3 +60,18 @@ class RuleRepositoryPort(Protocol):
 class SettingsPort(Protocol):
     def load(self) -> AppSettings: ...
     def save(self, settings: AppSettings) -> None: ...
+
+
+class FolderWatcherPort(Protocol):
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
+
+
+WatcherFactory = Callable[[Path, bool, Callable[[Path], None]], FolderWatcherPort]
+
+
+class WatchedFolderRepositoryPort(Protocol):
+    def list_all(self) -> list[WatchedFolder]: ...
+    def save(self, folder: WatchedFolder) -> WatchedFolder: ...
+    def delete(self, folder_id: int) -> None: ...
+    def set_enabled(self, folder_id: int, enabled: bool) -> None: ...

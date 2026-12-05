@@ -6,7 +6,7 @@ import stat
 from pathlib import Path
 from typing import Iterable, Iterator
 
-from file_organizer.domain.entities import FileItem
+from file_organizer.domain.entities import FileItem, FileProbe
 from file_organizer.domain.errors import InvalidFolderError, ProtectedFolderError
 
 IGNORED_EXTENSIONS = {".tmp", ".crdownload", ".part", ".partial", ".download"}
@@ -93,6 +93,38 @@ class LocalFileSystem:
 
     def exists(self, path: Path) -> bool:
         return path.is_file()
+
+    def stat_file(self, path: Path, root: Path) -> FileItem | None:
+        try:
+            relative = path.relative_to(root)
+            for part in relative.parts[:-1]:  # pastas ignoradas / ocultas no caminho
+                if part.casefold() in IGNORED_DIRS or part.startswith("."):
+                    return None
+            if path.is_symlink():
+                return None
+            st = path.stat()
+            if not stat.S_ISREG(st.st_mode):
+                return None
+            return FileItem(path, st.st_size, st.st_mtime)
+        except (OSError, ValueError):
+            return None
+
+    def probe(self, path: Path) -> FileProbe:
+        try:
+            st = path.stat()
+        except OSError:
+            return FileProbe(False)
+        if not stat.S_ISREG(st.st_mode):
+            return FileProbe(False)
+        in_use = False
+        try:
+            with open(path, "ab"):  # no Windows falha se outro programa esta escrevendo
+                pass
+        except PermissionError:
+            in_use = os.access(path, os.W_OK)  # somente-leitura nao conta como "em uso"
+        except OSError:
+            in_use = True
+        return FileProbe(True, st.st_size, in_use)
 
     def restore_file(self, src: Path, original: Path, copy: bool = False) -> tuple[Path, bool]:
         original.parent.mkdir(parents=True, exist_ok=True)

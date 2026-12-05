@@ -11,11 +11,13 @@ from file_organizer.domain.settings import AppSettings
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings: AppSettings, default_backup_dir: str, parent: QWidget | None = None):
+    def __init__(self, settings: AppSettings, default_backup_dir: str, parent: QWidget | None = None,
+                 *, startup_available: bool = False, startup_enabled: bool = False):
         super().__init__(parent)
         self.setWindowTitle("Configurações")
-        self.resize(620, 340)
+        self.resize(660, 480)
         self.result_settings: AppSettings | None = None
+        self.result_startup: bool = startup_enabled
 
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("<b>Backup antes de organizar</b>"))
@@ -54,6 +56,16 @@ class SettingsDialog(QDialog):
             "apagados automaticamente ao abrir o programa. Use uma pasta exclusiva para backups.")
         note.setWordWrap(True)
         layout.addWidget(note)
+        layout.addWidget(QLabel("<b>Monitoramento em segundo plano</b>"))
+        self.chk_notify = QCheckBox("Mostrar notificação quando arquivos forem organizados automaticamente")
+        self.chk_notify.setChecked(settings.notify_on_auto)
+        self.chk_tray = QCheckBox("Ao fechar a janela, continuar monitorando na bandeja do sistema")
+        self.chk_tray.setChecked(settings.close_to_tray)
+        self.chk_startup = QCheckBox("Iniciar com o Windows (em segundo plano, na bandeja)")
+        self.chk_startup.setChecked(startup_enabled)
+        self.chk_startup.setEnabled(startup_available)
+        for w in (self.chk_notify, self.chk_tray, self.chk_startup):
+            layout.addWidget(w)
         layout.addStretch()
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -73,5 +85,7 @@ class SettingsDialog(QDialog):
             return
         self.result_settings = AppSettings(
             backup_enabled=self.chk_backup.isChecked(), backup_dir=text or None,
-            backup_max_gb=self.spin_gb.value(), backup_retention_days=self.spin_days.value())
+            backup_max_gb=self.spin_gb.value(), backup_retention_days=self.spin_days.value(),
+            notify_on_auto=self.chk_notify.isChecked(), close_to_tray=self.chk_tray.isChecked())
+        self.result_startup = self.chk_startup.isChecked()
         self.accept()

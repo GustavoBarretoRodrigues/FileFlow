@@ -7,11 +7,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Sequence
 
-from file_organizer.domain.errors import FileOrganizerError
+from file_organizer.domain.errors import FileOrganizerError, MonitorConfigError
 from file_organizer.domain.history import OperationRecord, RunRecord
 from file_organizer.domain.report import OrganizationReport
-from file_organizer.domain.rules import Condition, Field, Operator, Rule, RuleAction
+from file_organizer.domain.rules import Condition, Field, MatchMode, Operator, Rule, RuleAction
 from file_organizer.domain.settings import AppSettings
+from file_organizer.domain.watched import WatchedFolder
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,16 @@ CREATE TABLE IF NOT EXISTS operations (
 );
 CREATE INDEX IF NOT EXISTS idx_operations_run ON operations(run_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS watched_folders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  mode TEXT NOT NULL DEFAULT 'by_extension',
+  rules_fallback TEXT NOT NULL DEFAULT 'by_extension',
+  include_subfolders INTEGER NOT NULL DEFAULT 0,
+  backup INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  settle_seconds INTEGER NOT NULL DEFAULT 5
+);
 CREATE TABLE IF NOT EXISTS rules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -54,7 +65,7 @@ CREATE TABLE IF NOT EXISTS rules (
 """
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -70,6 +81,16 @@ def _migrate(conn: sqlite3.Connection) -> None:
         add("operations", "backup_path", "TEXT")
         add("operations", "undo_status", "TEXT")
         conn.execute("PRAGMA user_version = 1")
+    if version < 2:  # regras com combinacao E / OU
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(rules)")}
+        if "match_mode" not in cols:
+            conn.execute("ALTER TABLE rules ADD COLUMN match_mode TEXT NOT NULL DEFAULT 'all'")
+        conn.execute("PRAGMA user_version = 2")
+    if version < 3:  # Fase 4: origem da execucao (manual/automatica)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
+        if "trigger" not in cols:
+            conn.execute("ALTER TABLE runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'manual'")
+        conn.execute("PRAGMA user_version = 3")
     conn.commit()
 
 
@@ -114,7 +135,7 @@ def _to_run(row: sqlite3.Row) -> RunRecord:
         moved=row["moved"], skipped=row["skipped"], errors=row["errors"], status=row["status"],
         undone_at=_dt(row["undone_at"]),
         backup_dir=Path(row["backup_dir"]) if row["backup_dir"] else None,
-        pending_undo=row["pending_undo"])
+        pending_undo=row["pending_undo"], trigger=row["trigger"])
 
 
 def _to_operation(row: sqlite3.Row) -> OperationRecord:
@@ -136,14 +157,15 @@ class SqliteRunRepository:
             with conn:
                 cur = conn.execute(
                     "INSERT INTO runs (source_folder, strategy, dry_run, started_at, finished_at,"
-                    " total_files, moved, skipped, errors, status, backup_dir)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    " total_files, moved, skipped, errors, status, backup_dir, trigger)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     (str(report.source), report.strategy, int(report.dry_run),
                      report.started_at.isoformat(),
                      report.finished_at.isoformat() if report.finished_at else None,
                      report.total, report.moved, report.skipped, report.errors,
                      report.status.value,
-                     str(report.backup_dir) if report.backup_dir else None),
+                     str(report.backup_dir) if report.backup_dir else None,
+                     report.trigger),
                 )
                 run_id = cur.lastrowid
                 now = (report.finished_at or report.started_at).isoformat()
@@ -233,7 +255,8 @@ class SqliteRuleRepository:
                     Condition(Field(d["field"]), Operator(d["operator"]), d["value"])
                     for d in json.loads(row["condition_json"]))
                 rules.append(Rule(row["name"], conditions, RuleAction(row["action"]),
-                                  row["destination"], bool(row["enabled"])))
+                                  row["destination"], bool(row["enabled"]),
+                                  MatchMode(row["match_mode"])))
             except (ValueError, KeyError, TypeError, FileOrganizerError):
                 log.exception("Regra invalida ignorada (id=%s)", row["id"])
         return rules
@@ -244,12 +267,12 @@ class SqliteRuleRepository:
             with conn:
                 conn.execute("DELETE FROM rules")
                 conn.executemany(
-                    "INSERT INTO rules (name, priority, condition_json, destination, action, enabled)"
-                    " VALUES (?,?,?,?,?,?)",
+                    "INSERT INTO rules (name, priority, condition_json, destination, action, enabled, match_mode)"
+                    " VALUES (?,?,?,?,?,?,?)",
                     [(r.name, i, json.dumps(
                         [{"field": c.field.value, "operator": c.operator.value, "value": c.value}
                          for c in r.conditions], ensure_ascii=False),
-                      r.destination, r.action.value, int(r.enabled))
+                      r.destination, r.action.value, int(r.enabled), r.match_mode.value)
                      for i, r in enumerate(rules)])
         finally:
             self._db.release(conn)
@@ -278,7 +301,9 @@ class SqliteSettingsRepository:
                 backup_enabled=bool(data.get("backup_enabled", False)),
                 backup_dir=str(backup_dir) if backup_dir else None,
                 backup_max_gb=max(0.1, min(float(data.get("backup_max_gb", 5.0)), 500.0)),
-                backup_retention_days=max(1, min(int(data.get("backup_retention_days", 30)), 365)))
+                backup_retention_days=max(1, min(int(data.get("backup_retention_days", 30)), 365)),
+                notify_on_auto=bool(data.get("notify_on_auto", True)),
+                close_to_tray=bool(data.get("close_to_tray", True)))
         except (ValueError, TypeError, AttributeError):
             log.exception("Configuracoes invalidas; usando o padrao")
             return AppSettings()
@@ -293,6 +318,71 @@ class SqliteSettingsRepository:
                         "backup_enabled": settings.backup_enabled,
                         "backup_dir": settings.backup_dir,
                         "backup_max_gb": settings.backup_max_gb,
-                        "backup_retention_days": settings.backup_retention_days})))
+                        "backup_retention_days": settings.backup_retention_days,
+                        "notify_on_auto": settings.notify_on_auto,
+                        "close_to_tray": settings.close_to_tray})))
+        finally:
+            self._db.release(conn)
+
+
+class SqliteWatchedFolderRepository:
+    """Pastas monitoradas (persistem entre execucoes do programa)."""
+
+    def __init__(self, db: Database):
+        self._db = db
+
+    @staticmethod
+    def _to_folder(row: sqlite3.Row) -> WatchedFolder:
+        return WatchedFolder(
+            path=Path(row["path"]), mode=row["mode"], rules_fallback=row["rules_fallback"],
+            include_subfolders=bool(row["include_subfolders"]), backup=bool(row["backup"]),
+            enabled=bool(row["enabled"]), settle_seconds=row["settle_seconds"], id=row["id"])
+
+    def list_all(self) -> list[WatchedFolder]:
+        conn = self._db.connect()
+        try:
+            rows = conn.execute("SELECT * FROM watched_folders ORDER BY id").fetchall()
+            return [self._to_folder(r) for r in rows]
+        finally:
+            self._db.release(conn)
+
+    def save(self, folder: WatchedFolder) -> WatchedFolder:
+        values = (str(folder.path), folder.mode, folder.rules_fallback,
+                  int(folder.include_subfolders), int(folder.backup), int(folder.enabled),
+                  folder.settle_seconds)
+        conn = self._db.connect()
+        try:
+            with conn:
+                if folder.id is None:
+                    cur = conn.execute(
+                        "INSERT INTO watched_folders (path, mode, rules_fallback, include_subfolders,"
+                        " backup, enabled, settle_seconds) VALUES (?,?,?,?,?,?,?)", values)
+                    new_id = int(cur.lastrowid)
+                else:
+                    conn.execute(
+                        "UPDATE watched_folders SET path=?, mode=?, rules_fallback=?,"
+                        " include_subfolders=?, backup=?, enabled=?, settle_seconds=? WHERE id=?",
+                        values + (folder.id,))
+                    new_id = folder.id
+            return WatchedFolder(**{**folder.__dict__, "id": new_id})
+        except sqlite3.IntegrityError:
+            raise MonitorConfigError("Esta pasta já está na lista de monitoramento.") from None
+        finally:
+            self._db.release(conn)
+
+    def delete(self, folder_id: int) -> None:
+        conn = self._db.connect()
+        try:
+            with conn:
+                conn.execute("DELETE FROM watched_folders WHERE id = ?", (folder_id,))
+        finally:
+            self._db.release(conn)
+
+    def set_enabled(self, folder_id: int, enabled: bool) -> None:
+        conn = self._db.connect()
+        try:
+            with conn:
+                conn.execute("UPDATE watched_folders SET enabled = ? WHERE id = ?",
+                             (int(enabled), folder_id))
         finally:
             self._db.release(conn)

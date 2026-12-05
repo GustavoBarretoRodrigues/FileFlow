@@ -22,6 +22,7 @@ class RunRecord:
     undone_at: datetime | None = None
     backup_dir: Path | None = None
     pending_undo: int = 0   # movimentos ainda nao desfeitos
+    trigger: str = "manual"
 
     @property
     def can_undo(self) -> bool:

@@ -106,3 +106,25 @@ def test_fallback_and_disabled_rules():
     with_fb = RuleBasedStrategy([r], ByExtensionStrategy(), now=lambda: NOW)
     assert with_fb.destination_for(item("a.pdf")) == "PDF"
     assert RuleBasedStrategy([r], None, now=lambda: NOW).destination_for(item("a.pdf")) is None
+
+
+def test_any_mode_matches_when_one_condition_is_true():
+    from file_organizer.domain.rules import MatchMode
+    conds = (cond("name", "contains", "contas"), cond("name", "contains", "pagamentos"))
+    any_rule = Rule("r", conds, RuleAction.MOVE, "Financeiro", match_mode=MatchMode.ANY)
+    all_rule = Rule("r", conds, RuleAction.MOVE, "Financeiro")  # padrao = E
+    assert all_rule.match_mode is MatchMode.ALL
+    assert any_rule.matches(item("Contas_Janeiro.xlsx"), NOW)
+    assert any_rule.matches(item("pagamentos_2024.pdf"), NOW)
+    assert not any_rule.matches(item("fotos.jpg"), NOW)
+    assert not all_rule.matches(item("Contas_Janeiro.xlsx"), NOW)
+    assert all_rule.matches(item("Contas_Pagamentos.xlsx"), NOW)
+
+
+def test_any_mode_mixes_different_fields():
+    from file_organizer.domain.rules import MatchMode
+    rule = Rule("r", (cond("extension", "in_list", "pdf"), cond("size_mb", "greater_than", "100")),
+                RuleAction.MOVE, "X", match_mode=MatchMode.ANY)
+    assert rule.matches(item("a.pdf", size_mb=1), NOW)       # so a extensao
+    assert rule.matches(item("a.zip", size_mb=200), NOW)     # so o tamanho
+    assert not rule.matches(item("a.zip", size_mb=1), NOW)

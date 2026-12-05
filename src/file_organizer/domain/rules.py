@@ -97,6 +97,11 @@ class Condition:
         return age >= parsed if op is Operator.OLDER_THAN else age < parsed
 
 
+class MatchMode(str, Enum):
+    ALL = "all"   # E: todas as condicoes precisam ser verdadeiras
+    ANY = "any"   # OU: basta uma condicao ser verdadeira
+
+
 class RuleAction(str, Enum):
     MOVE = "move"
     IGNORE = "ignore"   # funciona como filtro: mantem o arquivo no lugar
@@ -128,6 +133,7 @@ class Rule:
     action: RuleAction = RuleAction.MOVE
     destination: str = ""
     enabled: bool = True
+    match_mode: MatchMode = MatchMode.ALL
 
     def __post_init__(self) -> None:
         name = self.name.strip()
@@ -143,7 +149,8 @@ class Rule:
             object.__setattr__(self, "destination", "")
 
     def matches(self, item: FileItem, now: float) -> bool:
-        return all(c.matches(item, now) for c in self.conditions)
+        results = (c.matches(item, now) for c in self.conditions)
+        return any(results) if self.match_mode is MatchMode.ANY else all(results)
 
     def resolve_destination(self, item: FileItem) -> str:
         try:

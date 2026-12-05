@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -20,13 +21,23 @@ class UndoRunUseCase:
     - Arquivo movido sumiu -> tenta o backup; senao marca como nao encontrado.
     - Erros ficam pendentes e podem ser tentados de novo."""
 
-    def __init__(self, fs: FileSystemPort, repo: RunRepositoryPort):
+    def __init__(self, fs: FileSystemPort, repo: RunRepositoryPort,
+                 lock: "threading.Lock | None" = None):
         self._fs = fs
         self._repo = repo
+        self._lock = lock
 
     def execute(self, run_id: int,
                 on_progress: Callable[[int, int, str], None] | None = None,
                 should_cancel: Callable[[], bool] | None = None) -> UndoResult:
+        if self._lock is None:
+            return self._execute(run_id, on_progress, should_cancel)
+        with self._lock:
+            return self._execute(run_id, on_progress, should_cancel)
+
+    def _execute(self, run_id: int,
+                 on_progress: Callable[[int, int, str], None] | None = None,
+                 should_cancel: Callable[[], bool] | None = None) -> UndoResult:
         run = self._repo.get_run(run_id)
         if run is None:
             raise UndoError("Execução não encontrada no histórico.")

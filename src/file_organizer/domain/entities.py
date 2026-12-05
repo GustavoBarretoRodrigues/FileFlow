@@ -35,6 +35,14 @@ class FileItem:
         return self.path.suffix.lstrip(".").upper()
 
 
+@dataclass(frozen=True)
+class FileProbe:
+    """Estado de um arquivo observado pelo monitoramento."""
+    exists: bool
+    size: int = 0
+    in_use: bool = False   # aberto para escrita por outro programa
+
+
 @dataclass
 class MoveOperation:
     item: FileItem

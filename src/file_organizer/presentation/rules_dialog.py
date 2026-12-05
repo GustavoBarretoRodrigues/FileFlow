@@ -11,10 +11,10 @@ from PySide6.QtWidgets import (
 
 from file_organizer.domain.errors import FileOrganizerError
 from file_organizer.domain.rules import (
-    ALLOWED_OPERATORS, Condition, Field, Operator, Rule, RuleAction,
+    ALLOWED_OPERATORS, Condition, Field, MatchMode, Operator, Rule, RuleAction,
 )
 from .rule_labels import (
-    ACTION_LABELS, FIELD_LABELS, OPERATOR_LABELS, describe_rule_conditions,
+    ACTION_LABELS, FIELD_LABELS, MATCH_LABELS, OPERATOR_LABELS, describe_rule_conditions,
 )
 
 
@@ -34,7 +34,15 @@ class RuleEditorDialog(QDialog):
         form.addRow("Nome da regra:", self.name_edit)
         layout.addLayout(form)
 
-        layout.addWidget(QLabel("<b>Quando o arquivo atender a TODAS estas condições:</b>"))
+        match_row = QHBoxLayout()
+        match_row.addWidget(QLabel("<b>Quando o arquivo atender</b>"))
+        self.match_combo = QComboBox()
+        for mode in MatchMode:
+            self.match_combo.addItem(MATCH_LABELS[mode], mode.value)
+        match_row.addWidget(self.match_combo)
+        match_row.addWidget(QLabel("<b>das condições abaixo:</b>"))
+        match_row.addStretch()
+        layout.addLayout(match_row)
         self.cond_table = QTableWidget(0, 3)
         self.cond_table.setHorizontalHeaderLabels(["Campo", "Condição", "Valor"])
         self.cond_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -72,6 +80,7 @@ class RuleEditorDialog(QDialog):
         layout.addWidget(buttons)
 
         if rule:
+            self.match_combo.setCurrentIndex(self.match_combo.findData(rule.match_mode.value))
             self.action_combo.setCurrentIndex(self.action_combo.findData(rule.action.value))
             self.dest_edit.setText(rule.destination)
             for cond in rule.conditions:
@@ -124,7 +133,8 @@ class RuleEditorDialog(QDialog):
             self.result_rule = Rule(
                 self.name_edit.text(), conditions,
                 RuleAction(self.action_combo.currentData()),
-                self.dest_edit.text(), self._enabled)
+                self.dest_edit.text(), self._enabled,
+                MatchMode(self.match_combo.currentData()))
         except FileOrganizerError as exc:
             QMessageBox.warning(self, "Regra inválida", str(exc))
             return

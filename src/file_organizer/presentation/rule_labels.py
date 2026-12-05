@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from file_organizer.domain.rules import Condition, Field, Operator, Rule, RuleAction
+from file_organizer.domain.rules import Condition, Field, MatchMode, Operator, Rule, RuleAction
 
 FIELD_LABELS = {
     Field.NAME: "Nome do arquivo",
@@ -29,9 +29,16 @@ ACTION_LABELS = {
 }
 
 
+MATCH_LABELS = {
+    MatchMode.ALL: "TODAS (E)",
+    MatchMode.ANY: "QUALQUER UMA (OU)",
+}
+
+
 def describe_condition(c: Condition) -> str:
     return f"{FIELD_LABELS[c.field]} {OPERATOR_LABELS[c.operator]} “{c.value}”"
 
 
 def describe_rule_conditions(rule: Rule) -> str:
-    return "  E  ".join(describe_condition(c) for c in rule.conditions)
+    joiner = "  OU  " if rule.match_mode is MatchMode.ANY else "  E  "
+    return joiner.join(describe_condition(c) for c in rule.conditions)

@@ -208,7 +208,7 @@ def test_migration_upgrades_old_database_and_keeps_data(tmp_path):
     runs = repo.list_runs()
     assert len(runs) == 1 and runs[0].undone_at is None and runs[0].pending_undo == 0
     Database(path)  # reabrir e idempotente
-    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == 1
+    assert sqlite3.connect(path).execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def test_settings_roundtrip_clamp_and_corruption(tmp_path):

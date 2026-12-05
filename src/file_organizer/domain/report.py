@@ -21,6 +21,7 @@ class OrganizationReport:
     removed_dirs: list[Path] = field(default_factory=list)
     backup_dir: Path | None = None
     run_id: int | None = None
+    trigger: str = "manual"   # 'manual' ou 'auto' (monitoramento)
 
     def _count(self, status: OperationStatus) -> int:
         return sum(1 for o in self.operations if o.status == status)

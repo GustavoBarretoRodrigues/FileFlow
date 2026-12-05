@@ -24,3 +24,7 @@ class BackupLimitError(FileOrganizerError):
 
 class UndoError(FileOrganizerError):
     """Execucao nao pode ser desfeita (nao existe, simulacao ou ja desfeita)."""
+
+
+class MonitorConfigError(FileOrganizerError):
+    """Configuracao de monitoramento invalida (pasta duplicada, inexistente...)."""

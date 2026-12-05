@@ -163,3 +163,39 @@ def test_rule_repository_keeps_order_and_flags():
     assert loaded[1].enabled is False and loaded[1].action is RuleAction.IGNORE
     repo.replace_rules([r2, r1])
     assert [r.name for r in repo.list_rules()] == ["segunda", "primeira"]
+
+
+def test_or_rule_end_to_end_and_persistence(tmp_path):
+    from file_organizer.domain.rules import MatchMode
+    work = tmp_path / "work"
+    for n in ["Contas_Maio.xlsx", "Pagamentos_2024.pdf", "fotos.jpg", "Contas_Pagamentos.csv"]:
+        touch(work, n)
+    rule = Rule("financeiro",
+                (c("name", "contains", "Contas"), c("name", "contains", "Pagamentos")),
+                RuleAction.MOVE, "Financeiro", match_mode=MatchMode.ANY)
+    catalog = StrategyCatalog(JsonCategoryConfig(tmp_path / "cfg.json"),
+                              SqliteRuleRepository(Database(":memory:")))
+    catalog.save_rules([rule])
+    assert catalog.load_rules()[0].match_mode is MatchMode.ANY      # persistiu
+    uc = OrganizeFolderUseCase(LocalFileSystem(), ByExtensionStrategy())
+    uc.execute(OrganizeRequest(work, strategy=catalog.get(BY_RULES, KEEP)))
+    assert sorted(p.name for p in (work / "Financeiro").iterdir()) == [
+        "Contas_Maio.xlsx", "Contas_Pagamentos.csv", "Pagamentos_2024.pdf"]
+    assert (work / "fotos.jpg").exists()
+
+
+def test_migration_v2_adds_match_mode_to_existing_rules(tmp_path):
+    import sqlite3
+    from file_organizer.domain.rules import MatchMode
+    from file_organizer.infrastructure.database import SCHEMA
+    path = tmp_path / "v1.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA)
+    conn.execute("PRAGMA user_version = 1")  # banco da Fase 5, antes do modo OU
+    conn.execute(
+        "INSERT INTO rules (name, priority, condition_json, destination, action, enabled)"
+        " VALUES ('antiga', 0, '[{\"field\":\"name\",\"operator\":\"contains\",\"value\":\"x\"}]', 'D', 'move', 1)")
+    conn.commit()
+    conn.close()
+    rules = SqliteRuleRepository(Database(path)).list_rules()
+    assert len(rules) == 1 and rules[0].match_mode is MatchMode.ALL   # regras antigas seguem com E

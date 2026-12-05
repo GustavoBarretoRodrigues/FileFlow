@@ -6,13 +6,14 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMainWindow, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QSystemTrayIcon, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from file_organizer.application.history_service import HistoryService
-from file_organizer.application.ports import SettingsPort
+from file_organizer.application.monitoring import MonitoringService
+from file_organizer.application.ports import SettingsPort, WatchedFolderRepositoryPort
 from file_organizer.application.strategy_catalog import (
     BY_CATEGORY, BY_EXTENSION, BY_RULES, KEEP, StrategyCatalog,
 )
@@ -22,11 +23,15 @@ from file_organizer.application.use_cases import (
 )
 from file_organizer.domain.errors import FileOrganizerError
 from file_organizer.domain.report import OrganizationReport
+from file_organizer.domain.watched import WatchedFolder
 from file_organizer.domain.strategies import OrganizationStrategy
 from file_organizer.infrastructure.logging_setup import log_file_path
 from .categories_dialog import CategoriesDialog
 from .history_dialog import HistoryDialog
+from .monitor_bridge import MonitorBridge
+from .monitor_dialog import MonitorDialog
 from .settings_dialog import SettingsDialog
+from .tray import TrayController
 from .undo_controller import UndoController
 from .rules_dialog import RulesDialog
 from .worker import OrganizeWorker
@@ -44,8 +49,15 @@ def _fmt_size(n: int) -> str:
 class MainWindow(QMainWindow):
     def __init__(self, catalog: StrategyCatalog, preview_uc: PreviewOrganizationUseCase,
                  organize_uc: OrganizeFolderUseCase, history: HistoryService,
-                 undo_uc: UndoRunUseCase, settings_repo: SettingsPort, default_backup_dir: Path):
+                 undo_uc: UndoRunUseCase, settings_repo: SettingsPort, default_backup_dir: Path,
+                 monitor: MonitoringService, watched_repo: WatchedFolderRepositoryPort, startup):
         super().__init__()
+        self._monitor = monitor
+        self._watched_repo = watched_repo
+        self._startup = startup
+        self._tray: TrayController | None = None
+        self._quitting = False
+        self._tray_hint_shown = False
         self._catalog = catalog
         self._history = history
         self._settings_repo = settings_repo
@@ -61,6 +73,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._build_menu()
         self._refresh_controls()
+        self._setup_monitoring_ui()
 
     # ---------- UI ----------
     def _build_ui(self) -> None:
@@ -211,6 +224,8 @@ class MainWindow(QMainWindow):
         history_action.setShortcut(QKeySequence("Ctrl+H"))
         settings_action = menu.addAction("Configurações...", self._open_settings)
         settings_action.setShortcut(QKeySequence("Ctrl+,"))
+        monitor_action = menu.addAction("Monitoramento de pastas...", self._open_monitor)
+        monitor_action.setShortcut(QKeySequence("Ctrl+M"))
 
     def _refresh_preview_if_possible(self) -> None:
         if self.path_edit.text().strip():
@@ -221,7 +236,9 @@ class MainWindow(QMainWindow):
         self._refresh_preview_if_possible()
 
     def _open_settings(self) -> None:
-        dialog = SettingsDialog(self._settings, str(self._default_backup_dir), self)
+        dialog = SettingsDialog(
+            self._settings, str(self._default_backup_dir), self,
+            startup_available=self._startup.available, startup_enabled=self._startup.is_enabled())
         if dialog.exec() and dialog.result_settings is not None:
             try:
                 self._settings_repo.save(dialog.result_settings)
@@ -230,6 +247,89 @@ class MainWindow(QMainWindow):
                 return
             self._settings = dialog.result_settings
             self.chk_backup.setChecked(self._settings.backup_enabled)
+            if self._startup.available and dialog.result_startup != self._startup.is_enabled():
+                try:
+                    self._startup.set_enabled(dialog.result_startup)
+                except OSError as exc:
+                    QMessageBox.warning(self, "Iniciar com o Windows",
+                                        f"Não foi possível alterar a inicialização automática:\n{exc}")
+
+    # ---------- monitoramento em tempo real ----------
+    def _setup_monitoring_ui(self) -> None:
+        self._bridge = MonitorBridge(self)
+        self._bridge.organized.connect(self._on_auto_organized)
+        self._bridge.failed.connect(self._on_auto_failed)
+        self._monitor.on_organized = lambda folder, report: self._bridge.organized.emit(folder, report)
+        self._monitor.on_error = lambda folder, message: self._bridge.failed.emit(folder, message)
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self._tray = TrayController(
+                self, self.show_from_tray, self._on_tray_monitoring_toggled, self._quit_app)
+
+    @property
+    def has_tray(self) -> bool:
+        return self._tray is not None
+
+    def start_monitoring(self) -> None:
+        failures = self._monitor.start_enabled(self._watched_repo.list_all())
+        for folder, message in failures:
+            self._notify(f"Não foi possível monitorar {folder.path.name}: {message}", warning=True)
+        self._sync_tray_state()
+
+    def _sync_tray_state(self) -> None:
+        if self._tray:
+            self._tray.set_monitoring(bool(self._monitor.active_ids()))
+
+    def _notify(self, text: str, warning: bool = False) -> None:
+        self.status.setText(text)
+        if self._tray and (warning or self._settings.notify_on_auto):
+            self._tray.notify(text, warning)
+
+    def _on_tray_monitoring_toggled(self, active: bool) -> None:
+        if active:
+            self.start_monitoring()
+        else:
+            self._monitor.stop_all()
+            self._notify("Monitoramento pausado.")
+
+    def _open_monitor(self) -> None:
+        MonitorDialog(self._monitor, self._watched_repo, self).exec()
+        self._sync_tray_state()
+
+    def _on_auto_organized(self, folder: WatchedFolder, report: OrganizationReport) -> None:
+        text = f"Automático: {report.moved} arquivo(s) organizado(s) em {folder.path.name}"
+        if report.errors:
+            text += f" ({report.errors} com erro)"
+        self._notify(text, warning=bool(report.errors))
+        if self.path_edit.text().strip() and Path(self.path_edit.text().strip()) == folder.path \
+                and not self._running:
+            self._analyze(quiet=True)
+
+    def _on_auto_failed(self, folder: WatchedFolder, message: str) -> None:
+        self._notify(f"Falha ao organizar {folder.path.name}: {message}", warning=True)
+
+    def show_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _quit_app(self) -> None:
+        self._quitting = True
+        self.close()
+
+    def closeEvent(self, event) -> None:  # noqa: N802 (nome do Qt)
+        keep_in_tray = (not self._quitting and self._tray is not None
+                        and self._settings.close_to_tray and bool(self._monitor.active_ids()))
+        if keep_in_tray:
+            event.ignore()
+            self.hide()
+            if not self._tray_hint_shown:
+                self._tray_hint_shown = True
+                self._tray.notify("O File Organizer continua monitorando em segundo plano. "
+                                  "Use o ícone da bandeja para abrir ou sair.")
+            return
+        self._monitor.stop_all()
+        event.accept()
+        QApplication.quit()
 
     def _undo_run(self, run_id: int) -> None:
         run = self._history.get_run(run_id)

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from file_organizer.domain.entities import (
     MoveOperation, OperationStatus, OrganizationPlan, RunStatus,
@@ -34,6 +35,8 @@ class OrganizeRequest:
     scan: ScanOptions = field(default_factory=ScanOptions)
     remove_empty_dirs: bool = False
     backup: bool = False   # copia cada arquivo para a pasta de backup antes de mover
+    only_files: frozenset[Path] | None = None  # None = pasta toda; senao, so estes arquivos
+    trigger: str = "manual"                     # 'auto' quando vem do monitoramento
 
 
 class PreviewOrganizationUseCase:
@@ -42,12 +45,17 @@ class PreviewOrganizationUseCase:
         self._strategy = strategy
 
     def execute(self, source: Path, strategy: OrganizationStrategy | None = None,
-                scan: ScanOptions | None = None) -> OrganizationPlan:
+                scan: ScanOptions | None = None,
+                only_files: Iterable[Path] | None = None) -> OrganizationPlan:
         strategy = strategy or self._strategy
         scan = scan or ScanOptions()
         self._fs.validate_folder(source)
         plan = OrganizationPlan(source=source)
-        for item in self._fs.list_files(source, scan.include_subfolders, scan.max_depth):
+        if only_files is None:
+            items: Iterable = self._fs.list_files(source, scan.include_subfolders, scan.max_depth)
+        else:
+            items = self._selected_items(source, only_files, scan)
+        for item in items:
             if self._fs.is_ignored(item):
                 plan.ignored.append(item)
                 continue
@@ -59,10 +67,23 @@ class PreviewOrganizationUseCase:
         return plan
 
 
+    def _selected_items(self, source: Path, paths: Iterable[Path], scan: ScanOptions):
+        for path in paths:
+            item = self._fs.stat_file(path, source)
+            if item is None or not item.path.is_relative_to(source):
+                continue
+            depth = len(item.path.relative_to(source).parts) - 1  # 0 = direto na pasta
+            if depth > (scan.max_depth if scan.include_subfolders else 0):
+                continue
+            yield item
+
+
 class OrganizeFolderUseCase:
     def __init__(self, fs: FileSystemPort, strategy: OrganizationStrategy,
                  repository: RunRepositoryPort | None = None,
-                 backup: BackupPort | None = None):
+                 backup: BackupPort | None = None,
+                 lock: "threading.Lock | None" = None):
+        self._lock = lock  # serializa organizacoes manuais, automaticas e desfazer
         self._fs = fs
         self._strategy = strategy
         self._repo = repository
@@ -72,11 +93,19 @@ class OrganizeFolderUseCase:
     def execute(self, request: OrganizeRequest,
                 on_progress: ProgressCallback | None = None,
                 should_cancel: CancelCheck | None = None) -> OrganizationReport:
+        if self._lock is None:
+            return self._execute(request, on_progress, should_cancel)
+        with self._lock:
+            return self._execute(request, on_progress, should_cancel)
+
+    def _execute(self, request: OrganizeRequest,
+                 on_progress: ProgressCallback | None = None,
+                 should_cancel: CancelCheck | None = None) -> OrganizationReport:
         strategy = request.strategy or self._strategy
-        plan = self._preview.execute(request.source, strategy, request.scan)
+        plan = self._preview.execute(request.source, strategy, request.scan, request.only_files)
         report = OrganizationReport(
             source=request.source, strategy=strategy.name,
-            dry_run=request.dry_run, started_at=datetime.now(),
+            dry_run=request.dry_run, started_at=datetime.now(), trigger=request.trigger,
             operations=plan.operations, ignored_count=len(plan.ignored),
         )
         log.info("Iniciando organizacao de %s (%d arquivos, dry_run=%s, subpastas=%s)",
@@ -106,7 +135,9 @@ class OrganizeFolderUseCase:
             self._cleanup_empty_dirs(request, report)
 
         report.finished_at = datetime.now()
-        if self._repo is not None:
+        # execucoes automaticas vazias (ex.: evento do nosso proprio movimento) nao poluem o historico
+        keep = bool(report.operations) or request.trigger != "auto"
+        if self._repo is not None and keep:
             try:
                 report.run_id = self._repo.save(report)
             except Exception:  # persistencia nao deve derrubar o resultado

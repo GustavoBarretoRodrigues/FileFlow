@@ -32,9 +32,9 @@ class HistoryDialog(QDialog):
         self.chk_dry.toggled.connect(lambda: self._reload())
         layout.addWidget(self.chk_dry)
 
-        self.runs_table = QTableWidget(0, 6)
+        self.runs_table = QTableWidget(0, 7)
         self.runs_table.setHorizontalHeaderLabels(
-            ["Data", "Pasta", "Modo", "Movidos", "Erros", "Situação"])
+            ["Data", "Pasta", "Modo", "Origem", "Movidos", "Erros", "Situação"])
         self._setup_table(self.runs_table, stretch_col=1)
         self.runs_table.itemSelectionChanged.connect(self._on_selection)
         layout.addWidget(self.runs_table, 3)
@@ -86,8 +86,9 @@ class HistoryDialog(QDialog):
             r = self.runs_table.rowCount()
             self.runs_table.insertRow(r)
             values = [run.started_at.strftime("%d/%m/%Y %H:%M"), str(run.source_folder),
-                      _MODE.get(run.strategy, run.strategy), str(run.moved), str(run.errors),
-                      run.situation]
+                      _MODE.get(run.strategy, run.strategy),
+                      "Automática" if run.trigger == "auto" else "Manual",
+                      str(run.moved), str(run.errors), run.situation]
             for c, text in enumerate(values):
                 self.runs_table.setItem(r, c, QTableWidgetItem(text))
         self.runs_table.blockSignals(False)
