@@ -63,7 +63,8 @@ class PreviewOrganizationUseCase:
             if destination is None or item.path.is_relative_to(source / destination):
                 plan.ignored.append(item)  # filtrado por regra ou ja no lugar certo
                 continue
-            plan.operations.append(MoveOperation(item=item, destination_folder=destination))
+            plan.operations.append(MoveOperation(
+                item=item, destination_folder=destination, rule_name=strategy.rule_name_for(item)))
         return plan
 
 
@@ -148,7 +149,9 @@ class OrganizeFolderUseCase:
     def _move(self, op: MoveOperation, request: OrganizeRequest, backup_dir: Path | None) -> None:
         dest_dir = request.source / op.destination_folder
         try:
-            if not dest_dir.resolve().is_relative_to(request.source.resolve()):
+            if Path(op.destination_folder).is_absolute():
+                self._fs.validate_destination(dest_dir)  # destino escolhido pelo usuario: so bloqueia sistema/raiz
+            elif not dest_dir.resolve().is_relative_to(request.source.resolve()):
                 raise ProtectedFolderError("Destino fora da pasta escolhida.")
             if backup_dir is not None and self._backup is not None:
                 # se o backup falhar, o arquivo NAO e movido

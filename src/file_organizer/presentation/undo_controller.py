@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QMessageBox, QProgressDialog, QWidget
 
 from file_organizer.application.undo import UndoRunUseCase
 from file_organizer.domain.history import RunRecord, UndoResult
+from .widgets import confirm
 from .worker import UndoWorker
 
 
@@ -27,14 +28,14 @@ class UndoController(QObject):
             if self._worker.isRunning():
                 return
             self._worker.wait()
-        answer = QMessageBox.question(
+        confirmed = confirm(
             self._parent, "Desfazer execução",
             f"Restaurar {run.pending_undo} arquivo(s) para os locais originais?\n\n"
             f"Pasta: {run.source_folder}\n"
             f"Execução de {run.started_at:%d/%m/%Y %H:%M}\n\n"
             "Arquivos nunca são sobrescritos: se o local original estiver ocupado, "
-            "o arquivo volta com outro nome.")
-        if answer != QMessageBox.StandardButton.Yes:
+            "o arquivo volta com outro nome.", yes="Desfazer", no="Cancelar", default_no=True)
+        if not confirmed:
             return
         self._on_finished = on_finished
         progress = QProgressDialog("Restaurando arquivos...", "Cancelar", 0,

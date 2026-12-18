@@ -24,6 +24,9 @@ class FileSystemPort(Protocol):
         """Remove pastas vazias (e ancestrais que ficarem vazios) sem sair de stop_at."""
         ...
     def exists(self, path: Path) -> bool: ...
+    def validate_destination(self, path: Path) -> None:
+        """Levanta ProtectedFolderError se mover arquivos para path for proibido."""
+        ...
     def stat_file(self, path: Path, root: Path) -> FileItem | None:
         """FileItem de um arquivo avulso (None se nao existir, nao for arquivo comum,
         for link ou estiver dentro de pasta ignorada de root)."""

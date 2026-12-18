@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 from file_organizer.application.history_service import HistoryService
 from file_organizer.domain.history import RunRecord
 from .undo_controller import UndoController
+from .widgets import confirm
 
 _MODE = {"by_extension": "Extensão", "by_category": "Categoria", "by_rules": "Regras"}
 _OP_STATUS = {"moved": "Movido", "error": "Erro", "planned": "Simulado", "skipped": "Ignorado"}
@@ -142,10 +143,10 @@ class HistoryDialog(QDialog):
         run = self._selected_run()
         if not run:
             return
-        answer = QMessageBox.question(
+        confirmed = confirm(
             self, "Remover do histórico",
             "Remover esta execução do histórico?\nDepois disso não será possível desfazê-la "
-            "por aqui (os arquivos não são alterados).")
-        if answer == QMessageBox.StandardButton.Yes:
+            "por aqui (os arquivos não são alterados).", yes="Remover", no="Cancelar", default_no=True)
+        if confirmed:
             self._history.delete_run(run.id)
             self._reload(-1)

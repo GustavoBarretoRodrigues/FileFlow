@@ -21,6 +21,7 @@ a = Analysis(
     datas=[
         (str(ROOT / "assets" / "fileflow.ico"), "assets"),
         (str(ROOT / "assets" / "fileflow.png"), "assets"),
+        (str(ROOT / "assets" / "ui"), "assets/ui"),   # marca de selecao e setas do tema
     ],
     hiddenimports=hiddenimports,
     hookspath=[],

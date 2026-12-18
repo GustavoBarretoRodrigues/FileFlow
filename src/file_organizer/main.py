@@ -30,6 +30,8 @@ def main() -> int:
         acquire_installer_mutex, set_app_user_model_id,
     )
     from file_organizer.presentation.icons import load_app_icon
+    from file_organizer.presentation.styles import FileFlowStyle
+    from file_organizer.presentation.theme import get_theme_manager
 
     setup_logging()
     log = logging.getLogger("fileflow")
@@ -39,6 +41,9 @@ def main() -> int:
 
     set_app_user_model_id(APP_USER_MODEL_ID)
     app = QApplication(sys.argv)
+    style = FileFlowStyle()                 # Fusion + tooltips em 0,5 s
+    app.setStyle(style)
+    app._fileflow_style = style             # mantem a referencia viva
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
     app.setWindowIcon(load_app_icon())
@@ -54,6 +59,7 @@ def main() -> int:
     acquire_installer_mutex(INSTANCE_MUTEX)
 
     ctx = build_context()
+    get_theme_manager().set_mode(ctx.settings_repo.load().theme)   # claro / escuro / automatico
     try:  # limpeza automatica de backups antigos
         removed = ctx.backup.purge_older_than(ctx.settings_repo.load().backup_retention_days)
         if removed:

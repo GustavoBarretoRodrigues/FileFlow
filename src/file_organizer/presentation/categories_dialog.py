@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
+    QDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from file_organizer.domain.categories import CategoryMap
 from file_organizer.domain.errors import CategoryConfigError
+from .widgets import make_button_box
 
 
 class CategoriesDialog(QDialog):
@@ -41,7 +42,7 @@ class CategoriesDialog(QDialog):
         row.addStretch()
         layout.addLayout(row)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons = make_button_box("Salvar", "Cancelar")
         buttons.accepted.connect(self._on_save)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

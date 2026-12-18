@@ -1,8 +1,8 @@
 ; Instalador do FileFlow (Inno Setup 6). Gere via packaging\build.ps1.
-; Compilacao manual: ISCC.exe /DMyAppVersion=0.9.0 packaging\installer.iss
+; Compilacao manual: ISCC.exe /DMyAppVersion=0.9.1 packaging\installer.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.9.0"
+  #define MyAppVersion "0.9.1"
 #endif
 #define MyAppName "FileFlow"
 #define MyAppPublisher "FileFlow"

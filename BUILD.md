@@ -37,14 +37,23 @@ temporários (não toca nos seus dados). Saída esperada:
 
 ```
 FileFlow autoteste
-[OK] versao: FileFlow 0.9.0
+[OK] versao: FileFlow 0.9.1
 [OK] recursos: icone e imagens encontrados
 [OK] banco de dados: esquema v3
 [OK] organizar e desfazer: organizou e desfez 2 arquivos
 [OK] watchdog (monitoramento): evento de arquivo recebido
 [..] iniciando teste do Qt (se parar aqui, o plugin de plataforma falhou)
-[OK] interface Qt: QApplication e janela principal criadas; icone com 7 tamanhos
+[OK] interface Qt: QApplication, temas e janela principal criados; icone com 7 tamanhos
+[OK] janela principal: modos, painel avancado e Simular ok (nenhum arquivo movido)
+[OK] telas Regras e Configuracoes: abrir, editar e salvar ok
 RESULTADO: TUDO OK
+```
+
+O autoteste também roda direto do código-fonte, sem gerar instalador (bom para testar as telas rápido):
+
+```
+set PYTHONPATH=src
+python -m file_organizer.main --selftest --selftest-out resultado.txt
 ```
 
 Ele existe porque os erros típicos de empacotamento (módulo faltando, ícone fora do pacote, Watchdog

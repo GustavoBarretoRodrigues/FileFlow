@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog,
     QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
     QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -15,6 +15,7 @@ from file_organizer.application.ports import WatchedFolderRepositoryPort
 from file_organizer.application.strategy_catalog import BY_CATEGORY, BY_EXTENSION, BY_RULES, KEEP
 from file_organizer.domain.errors import FileOrganizerError
 from file_organizer.domain.watched import MAX_SETTLE_SECONDS, MIN_SETTLE_SECONDS, WatchedFolder
+from .widgets import confirm, make_button_box
 
 _MODE_LABELS = {BY_EXTENSION: "Por extensão", BY_CATEGORY: "Por categoria", BY_RULES: "Por regras"}
 
@@ -65,7 +66,7 @@ class WatchedFolderDialog(QDialog):
         note.setWordWrap(True)
         layout.addWidget(note)
         layout.addStretch()
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons = make_button_box("Salvar", "Cancelar")
         buttons.accepted.connect(self._on_save)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -212,8 +213,7 @@ class MonitorDialog(QDialog):
         current = self._current()
         if current is None:
             return
-        if QMessageBox.question(self, "Remover", f"Parar de monitorar:\n{current.path}?") \
-                == QMessageBox.StandardButton.Yes:
+        if confirm(self, "Remover", f"Parar de monitorar:\n{current.path}?", default_no=True):
             self._service.stop_folder(current.id)
             self._repo.delete(current.id)
             self._reload()

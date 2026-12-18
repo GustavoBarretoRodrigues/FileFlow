@@ -10,7 +10,7 @@ from typing import Sequence
 from file_organizer.domain.errors import FileOrganizerError, MonitorConfigError
 from file_organizer.domain.history import OperationRecord, RunRecord
 from file_organizer.domain.report import OrganizationReport
-from file_organizer.domain.rules import Condition, Field, MatchMode, Operator, Rule, RuleAction
+from file_organizer.domain.rules import Condition, Connector, Field, Operator, Rule, RuleAction
 from file_organizer.domain.settings import AppSettings
 from file_organizer.domain.watched import WatchedFolder
 
@@ -251,12 +251,14 @@ class SqliteRuleRepository:
         rules: list[Rule] = []
         for row in rows:
             try:
+                # regras salvas antes do conectivo por linha usavam um modo global (E/OU)
+                legacy = Connector.OR if row["match_mode"] == "any" else Connector.AND
                 conditions = tuple(
-                    Condition(Field(d["field"]), Operator(d["operator"]), d["value"])
+                    Condition(Field(d["field"]), Operator(d["operator"]), d["value"],
+                              Connector(d["connector"]) if d.get("connector") else legacy)
                     for d in json.loads(row["condition_json"]))
                 rules.append(Rule(row["name"], conditions, RuleAction(row["action"]),
-                                  row["destination"], bool(row["enabled"]),
-                                  MatchMode(row["match_mode"])))
+                                  row["destination"], bool(row["enabled"])))
             except (ValueError, KeyError, TypeError, FileOrganizerError):
                 log.exception("Regra invalida ignorada (id=%s)", row["id"])
         return rules
@@ -267,12 +269,12 @@ class SqliteRuleRepository:
             with conn:
                 conn.execute("DELETE FROM rules")
                 conn.executemany(
-                    "INSERT INTO rules (name, priority, condition_json, destination, action, enabled, match_mode)"
-                    " VALUES (?,?,?,?,?,?,?)",
+                    "INSERT INTO rules (name, priority, condition_json, destination, action, enabled)"
+                    " VALUES (?,?,?,?,?,?)",
                     [(r.name, i, json.dumps(
-                        [{"field": c.field.value, "operator": c.operator.value, "value": c.value}
-                         for c in r.conditions], ensure_ascii=False),
-                      r.destination, r.action.value, int(r.enabled), r.match_mode.value)
+                        [{"field": c.field.value, "operator": c.operator.value, "value": c.value,
+                          "connector": c.connector.value} for c in r.conditions], ensure_ascii=False),
+                      r.destination, r.action.value, int(r.enabled))
                      for i, r in enumerate(rules)])
         finally:
             self._db.release(conn)
@@ -302,6 +304,7 @@ class SqliteSettingsRepository:
                 backup_dir=str(backup_dir) if backup_dir else None,
                 backup_max_gb=max(0.1, min(float(data.get("backup_max_gb", 5.0)), 500.0)),
                 backup_retention_days=max(1, min(int(data.get("backup_retention_days", 30)), 365)),
+                theme=data.get("theme") if data.get("theme") in ("auto", "light", "dark") else "auto",
                 notify_on_auto=bool(data.get("notify_on_auto", True)),
                 close_to_tray=bool(data.get("close_to_tray", True)))
         except (ValueError, TypeError, AttributeError):
@@ -319,6 +322,7 @@ class SqliteSettingsRepository:
                         "backup_dir": settings.backup_dir,
                         "backup_max_gb": settings.backup_max_gb,
                         "backup_retention_days": settings.backup_retention_days,
+                        "theme": settings.theme,
                         "notify_on_auto": settings.notify_on_auto,
                         "close_to_tray": settings.close_to_tray})))
         finally:

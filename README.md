@@ -16,7 +16,9 @@ pytest
 ```
 
 ## Funcionalidades
-- Organização por extensão, por categoria (com subpastas por extensão opcionais) e por regras (E/OU)
+- Organização por extensão, por categoria (com subpastas por extensão opcionais) e por regras
+  (conectivos E, OU, Não e Se Não por linha; destino relativo ou absoluto)
+- Tema claro/escuro, prévia com **Simular** e **Organizar agora**
 - Subpastas, filtros e simulação ("Simular apenas")
 - Histórico de execuções e desfazer, com backup opcional antes de mover
 - Monitoramento em tempo real (Watchdog), bandeja do sistema e início com o Windows

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from file_organizer.domain.rules import Condition, Field, MatchMode, Operator, Rule, RuleAction
+from file_organizer.domain.rules import (
+    Condition, Connector, Field, Operator, Rule, RuleAction,
+)
 
 FIELD_LABELS = {
     Field.NAME: "Nome do arquivo",
     Field.EXTENSION: "Extensão",
     Field.SIZE_MB: "Tamanho (MB)",
-    Field.AGE_DAYS: "Dias desde a modificação",
+    Field.AGE_DAYS: "Data (dias desde a modificação)",
 }
 
 OPERATOR_LABELS = {
@@ -28,11 +30,21 @@ ACTION_LABELS = {
     RuleAction.IGNORE: "Ignorar (manter no lugar)",
 }
 
-
-MATCH_LABELS = {
-    MatchMode.ALL: "TODAS (E)",
-    MatchMode.ANY: "QUALQUER UMA (OU)",
+CONNECTOR_LABELS = {
+    Connector.AND: "E",
+    Connector.OR: "OU",
+    Connector.AND_NOT: "Não",
+    Connector.OR_NOT: "Se Não",
 }
+
+CONNECTOR_TIPS = {
+    Connector.AND: "E: esta condição também precisa ser verdadeira.",
+    Connector.OR: "OU: basta esta condição ser verdadeira (ou o resultado das linhas anteriores).",
+    Connector.AND_NOT: "Não (E NÃO): esta condição precisa ser FALSA. Na 1ª linha, nega a condição.",
+    Connector.OR_NOT: "Se Não (OU NÃO): vale se o resultado anterior for verdadeiro OU esta condição for falsa.",
+}
+
+_JOINERS = {Connector.AND: "E", Connector.OR: "OU", Connector.AND_NOT: "E NÃO", Connector.OR_NOT: "OU NÃO"}
 
 
 def describe_condition(c: Condition) -> str:
@@ -40,5 +52,13 @@ def describe_condition(c: Condition) -> str:
 
 
 def describe_rule_conditions(rule: Rule) -> str:
-    joiner = "  OU  " if rule.match_mode is MatchMode.ANY else "  E  "
-    return joiner.join(describe_condition(c) for c in rule.conditions)
+    """Leitura sequencial, da esquerda para a direita: 'A E B OU NÃO C'."""
+    parts: list[str] = []
+    for index, condition in enumerate(rule.conditions):
+        text = describe_condition(condition)
+        if index == 0:
+            negated = condition.connector in (Connector.AND_NOT, Connector.OR_NOT)
+            parts.append(("NÃO " if negated else "") + text)
+        else:
+            parts.append(f"{_JOINERS[condition.connector]} {text}")
+    return " ".join(parts)

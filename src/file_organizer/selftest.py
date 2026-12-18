@@ -37,7 +37,9 @@ def check_version() -> str:
 
 def check_resources() -> str:
     from file_organizer.resources import resource_path
-    for rel in ("assets/fileflow.ico", "assets/fileflow.png"):
+    for rel in ("assets/fileflow.ico", "assets/fileflow.png", "assets/ui/check.png",
+                "assets/ui/chevron_down_light.png", "assets/ui/chevron_down_dark.png",
+                "assets/ui/chevron_up_light.png", "assets/ui/chevron_up_dark.png"):
         path = resource_path(rel)
         if not path.is_file() or path.stat().st_size == 0:
             raise FileNotFoundError(f"recurso ausente no pacote: {rel} ({path})")
@@ -102,23 +104,100 @@ def core_checks(work: Path, include_watchdog: bool = True) -> list[CheckResult]:
     return [_run(name, fn) for name, fn in checks]
 
 
-def check_qt() -> str:
+def check_qt(work: Path) -> str:
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
     from file_organizer.bootstrap import build_context, make_main_window
     from file_organizer.presentation.icons import load_app_icon
+    from file_organizer.presentation.styles import FileFlowStyle
+    from file_organizer.presentation.theme import get_theme_manager
 
     app = QApplication.instance() or QApplication([])  # falha aqui = plugin de plataforma ausente
+    style = FileFlowStyle()
+    app.setStyle(style)
+    app._fileflow_style = style
     icon = load_app_icon()
     if icon.isNull() or not icon.availableSizes():
         raise AssertionError("icone do app nao carregou (plugin de imagem ausente?)")
     app.setWindowIcon(icon)
+    manager = get_theme_manager()
+    for mode in ("dark", "light", "auto"):
+        manager.set_mode(mode)  # aplica paleta + QSS dos dois temas
     ctx = build_context()
     window = make_main_window(ctx)
     assert isinstance(icon, QIcon) and window.windowTitle()
     ctx.monitor.stop_all()
     window.deleteLater()
-    return f"QApplication e janela principal criadas; icone com {len(icon.availableSizes())} tamanhos"
+    return f"QApplication, temas e janela principal criados; icone com {len(icon.availableSizes())} tamanhos"
+
+
+def check_main_window_flow(work: Path) -> str:
+    """Usa a janela principal por codigo: modos, painel avancado, pre-visualizacao (Simular)."""
+    from file_organizer.bootstrap import build_context, make_main_window
+
+    sample = work / "qt_amostra"
+    sample.mkdir()
+    (sample / "Roteiro 3.pdf").write_text("x")
+    (sample / "foto.jpg").write_text("x")
+    ctx = build_context()
+    window = make_main_window(ctx)
+    try:
+        assert window.advanced_box.isHidden(), "opcoes avancadas deveriam iniciar recolhidas"
+        window.btn_advanced.setChecked(True)
+        assert not window.advanced_box.isHidden()
+        window.btn_advanced.setChecked(False)
+        assert window.btn_context.isHidden() and window.fallback_box.isHidden()     # modo: por extensao
+        window.mode_combo.setCurrentIndex(1)
+        assert not window.btn_context.isHidden() and window.btn_context.text() == "Editar categorias..."
+        window.mode_combo.setCurrentIndex(2)
+        assert window.btn_context.text() == "Editar regras..." and not window.fallback_box.isHidden()
+        window.mode_combo.setCurrentIndex(0)
+        window.path_edit.setText(str(sample))
+        window._analyze(quiet=True)                       # = botao "Simular"
+        assert window.table.columnCount() == 4 and window.table.rowCount() == 2
+        assert not window.table.item(0, 0).icon().isNull(), "icone do tipo de arquivo ausente"
+        assert window.table.item(0, 3).text() == "Por extensão"
+        assert window.btn_cancel.isHidden(), "Cancelar so deve aparecer durante o processamento"
+        assert (sample / "foto.jpg").exists() and not (sample / "JPG").exists(), "Simular nao pode mover arquivos"
+    finally:
+        ctx.monitor.stop_all()
+        window.deleteLater()
+    return "janela principal: modos, painel avancado e Simular ok (nenhum arquivo movido)"
+
+
+def check_dialogs(work: Path) -> str:
+    """Abre (sem exibir) Regras e Configuracoes, edita por codigo e salva."""
+    from PySide6.QtWidgets import QApplication
+    from file_organizer.domain.rules import (
+        Condition, Connector, Field, Operator, Rule, RuleAction,
+    )
+    from file_organizer.domain.settings import AppSettings
+    from file_organizer.presentation.rules_dialog import RulesDialog
+    from file_organizer.presentation.settings_dialog import SettingsDialog
+
+    QApplication.instance() or QApplication([])
+    existing = Rule("Trabalho", (Condition(Field.NAME, Operator.CONTAINS, "Roteiro"),
+                                 Condition(Field.NAME, Operator.STARTS_WITH, "Trabalho", Connector.OR)),
+                    RuleAction.MOVE, "D:/Meus Arquivos/Trabalho/{ano}")
+    dialog = RulesDialog([existing])
+    assert dialog.table.rowCount() == 1 and dialog.cond_table.rowCount() == 2
+    assert dialog.dest_edit.text() == "D:\\Meus Arquivos\\Trabalho\\{ano}"
+    dialog._new_rule()
+    dialog.name_edit.setText("Notas")
+    dialog.cond_table.cellWidget(0, 4).setText("nota")
+    dialog._add_condition_row()
+    dialog.cond_table.cellWidget(1, 1).setCurrentIndex(dialog.cond_table.cellWidget(1, 1).findData("or"))
+    dialog.cond_table.cellWidget(1, 4).setText("recibo")
+    dialog.dest_edit.setText("Notas/{ano}")
+    dialog._move(-1)                                      # sobe a nova regra
+    dialog._on_save()
+    assert dialog.result_rules is not None and [r.name for r in dialog.result_rules] == ["Notas", "Trabalho"]
+    assert dialog.result_rules[0].conditions[1].connector is Connector.OR
+
+    settings = SettingsDialog(AppSettings(theme="dark"), str(work / "bk"), startup_available=False)
+    settings._on_save()
+    assert settings.result_settings is not None and settings.result_settings.theme == "dark"
+    return "Regras (mestre-detalhe) e Configuracoes: abrir, editar e salvar ok"
 
 
 def run_selftest(out_path: str | None) -> int:
@@ -140,7 +219,9 @@ def run_selftest(out_path: str | None) -> int:
             emit(result)
         fh.write("[..] iniciando teste do Qt (se parar aqui, o plugin de plataforma falhou)\n")
         fh.flush()
-        emit(_run("interface Qt", check_qt))
+        emit(_run("interface Qt", lambda: check_qt(work)))
+        emit(_run("janela principal", lambda: check_main_window_flow(work)))
+        emit(_run("telas Regras e Configuracoes", lambda: check_dialogs(work)))
         fh.write("RESULTADO: " + ("TUDO OK\n" if failures == 0 else f"{failures} FALHA(S)\n"))
     shutil.rmtree(work, ignore_errors=True)
     return 0 if failures == 0 else 1

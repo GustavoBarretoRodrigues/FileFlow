@@ -94,6 +94,14 @@ class LocalFileSystem:
     def exists(self, path: Path) -> bool:
         return path.is_file()
 
+    def validate_destination(self, path: Path) -> None:
+        resolved = path.resolve()
+        if resolved.parent == resolved:
+            raise ProtectedFolderError("Não é permitido mover arquivos para a raiz de um disco.")
+        for root in _protected_roots():
+            if resolved == root or root in resolved.parents:
+                raise ProtectedFolderError(f"Destino protegido do sistema: {resolved}")
+
     def stat_file(self, path: Path, root: Path) -> FileItem | None:
         try:
             relative = path.relative_to(root)

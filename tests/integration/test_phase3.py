@@ -14,10 +14,12 @@ from file_organizer.domain.entities import OperationStatus
 from file_organizer.domain.rules import Condition, Field, Operator, Rule, RuleAction
 from file_organizer.domain.strategies import ByExtensionStrategy, OrganizationStrategy
 from file_organizer.infrastructure.category_config import JsonCategoryConfig
-from file_organizer.infrastructure.database import Database, SqliteRuleRepository
+from file_organizer.domain.entities import FileItem
+from file_organizer.infrastructure.database import Database, SqliteRuleRepository, SqliteRunRepository
 from file_organizer.infrastructure.filesystem import LocalFileSystem
 
 SUB = ScanOptions(include_subfolders=True, max_depth=5)
+BY_EXTENSION_KEY = "by_extension"
 
 
 @pytest.fixture
@@ -166,17 +168,18 @@ def test_rule_repository_keeps_order_and_flags():
 
 
 def test_or_rule_end_to_end_and_persistence(tmp_path):
-    from file_organizer.domain.rules import MatchMode
+    from file_organizer.domain.rules import Connector
     work = tmp_path / "work"
     for n in ["Contas_Maio.xlsx", "Pagamentos_2024.pdf", "fotos.jpg", "Contas_Pagamentos.csv"]:
         touch(work, n)
     rule = Rule("financeiro",
-                (c("name", "contains", "Contas"), c("name", "contains", "Pagamentos")),
-                RuleAction.MOVE, "Financeiro", match_mode=MatchMode.ANY)
+                (Condition(Field.NAME, Operator.CONTAINS, "Contas"),
+                 Condition(Field.NAME, Operator.CONTAINS, "Pagamentos", Connector.OR)),
+                RuleAction.MOVE, "Financeiro")
     catalog = StrategyCatalog(JsonCategoryConfig(tmp_path / "cfg.json"),
                               SqliteRuleRepository(Database(":memory:")))
     catalog.save_rules([rule])
-    assert catalog.load_rules()[0].match_mode is MatchMode.ANY      # persistiu
+    assert [c.connector for c in catalog.load_rules()[0].conditions] == [Connector.AND, Connector.OR]
     uc = OrganizeFolderUseCase(LocalFileSystem(), ByExtensionStrategy())
     uc.execute(OrganizeRequest(work, strategy=catalog.get(BY_RULES, KEEP)))
     assert sorted(p.name for p in (work / "Financeiro").iterdir()) == [
@@ -184,9 +187,9 @@ def test_or_rule_end_to_end_and_persistence(tmp_path):
     assert (work / "fotos.jpg").exists()
 
 
-def test_migration_v2_adds_match_mode_to_existing_rules(tmp_path):
+def test_migration_v2_adds_match_mode_column_and_old_rules_become_and(tmp_path):
     import sqlite3
-    from file_organizer.domain.rules import MatchMode
+    from file_organizer.domain.rules import Connector
     from file_organizer.infrastructure.database import SCHEMA
     path = tmp_path / "v1.db"
     conn = sqlite3.connect(path)
@@ -198,4 +201,87 @@ def test_migration_v2_adds_match_mode_to_existing_rules(tmp_path):
     conn.commit()
     conn.close()
     rules = SqliteRuleRepository(Database(path)).list_rules()
-    assert len(rules) == 1 and rules[0].match_mode is MatchMode.ALL   # regras antigas seguem com E
+    assert len(rules) == 1 and rules[0].conditions[0].connector is Connector.AND
+
+
+def test_legacy_global_or_rules_are_converted_to_per_row_connectors(tmp_path):
+    import json
+    import sqlite3
+    from file_organizer.domain.rules import Connector
+    path = tmp_path / "legacy.db"
+    Database(path)  # esquema atual
+    conn = sqlite3.connect(path)
+    legacy = json.dumps([{"field": "name", "operator": "contains", "value": "Contas"},
+                         {"field": "name", "operator": "contains", "value": "Pagamentos"}])
+    conn.execute("INSERT INTO rules (name, priority, condition_json, destination, action, enabled, match_mode)"
+                 " VALUES ('antiga OU', 0, ?, 'Fin', 'move', 1, 'any')", (legacy,))
+    conn.commit()
+    conn.close()
+    rule = SqliteRuleRepository(Database(path)).list_rules()[0]
+    assert rule.conditions[1].connector is Connector.OR
+    assert rule.matches(FileItem(Path("so_contas.pdf"), 1, 0.0), 0.0)
+
+
+def test_absolute_destination_moves_outside_source_and_can_be_undone(tmp_path):
+    from file_organizer.application.undo import UndoRunUseCase
+    work, outside = tmp_path / "work", tmp_path / "Trabalho"
+    touch(work, "a.pdf", "A")
+
+    class Absolute(OrganizationStrategy):
+        name = "abs"
+
+        def destination_for(self, item):
+            return str(outside / "2026")      # caminho absoluto, como "D:/Meus Arquivos/Trabalho/{ano}"
+
+    repo = SqliteRunRepository(Database(":memory:"))
+    uc = OrganizeFolderUseCase(LocalFileSystem(), ByExtensionStrategy(), repo)
+    report = uc.execute(OrganizeRequest(work, strategy=Absolute()))
+    assert report.moved == 1 and (outside / "2026" / "a.pdf").read_text() == "A"
+    assert not (work / "a.pdf").exists()
+    UndoRunUseCase(LocalFileSystem(), repo).execute(report.run_id)
+    assert (work / "a.pdf").read_text() == "A" and not (outside / "2026" / "a.pdf").exists()
+
+
+def test_absolute_destination_inside_system_folder_is_blocked(tmp_path):
+    from file_organizer.domain.errors import ProtectedFolderError
+    work = tmp_path / "work"
+    touch(work, "a.pdf")
+    fake_windows = tmp_path / "FakeWindows"
+    fake_windows.mkdir()
+
+    class ToSystem(OrganizationStrategy):
+        name = "sys"
+
+        def destination_for(self, item):
+            return str(fake_windows / "System32")
+
+    old = os.environ.get("SystemRoot")
+    os.environ["SystemRoot"] = str(fake_windows)
+    try:
+        report = OrganizeFolderUseCase(LocalFileSystem(), ByExtensionStrategy()).execute(
+            OrganizeRequest(work, strategy=ToSystem()))
+        with pytest.raises(ProtectedFolderError):
+            LocalFileSystem().validate_destination(fake_windows)
+        with pytest.raises(ProtectedFolderError):
+            LocalFileSystem().validate_destination(Path(os.path.abspath(os.sep)))  # raiz do disco
+    finally:
+        if old is None:
+            del os.environ["SystemRoot"]
+        else:
+            os.environ["SystemRoot"] = old
+    assert report.errors == 1 and report.moved == 0
+    assert (work / "a.pdf").exists() and not (fake_windows / "System32").exists()
+
+
+def test_preview_reports_which_rule_decided_each_file(tmp_path):
+    work = tmp_path / "work"
+    touch(work, "Roteiro 3.pdf")
+    touch(work, "foto.jpg")
+    catalog = StrategyCatalog(JsonCategoryConfig(tmp_path / "cfg.json"),
+                              SqliteRuleRepository(Database(":memory:")))
+    catalog.save_rules([Rule("Trabalho", (Condition(Field.NAME, Operator.CONTAINS, "roteiro"),),
+                             RuleAction.MOVE, "Trabalho")])
+    plan = PreviewOrganizationUseCase(LocalFileSystem(), ByExtensionStrategy()).execute(
+        work, catalog.get(BY_RULES, BY_EXTENSION_KEY))
+    names = {o.item.name: o.rule_name for o in plan.operations}
+    assert names == {"Roteiro 3.pdf": "Trabalho", "foto.jpg": "Padrão (por extensão)"}

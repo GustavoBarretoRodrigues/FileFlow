@@ -35,6 +35,7 @@ def test_installer_default_version_matches_package():
 def test_spec_bundles_existing_assets_and_names_the_exe():
     for asset in ("fileflow.ico", "fileflow.png"):
         assert f'"{asset}"' in SPEC and (ROOT / "assets" / asset).is_file()
+    assert 'assets/ui' in SPEC and (ROOT / "assets" / "ui" / "check.png").is_file()
     assert 'name="FileFlow"' in SPEC and "watchdog" in SPEC
     assert "upx=False" in SPEC
 

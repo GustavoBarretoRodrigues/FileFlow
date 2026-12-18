@@ -44,11 +44,28 @@ ALLOWED_OPERATORS: dict[Field, tuple[Operator, ...]] = {
 }
 
 
+class MatchMode(str, Enum):
+    """Modo global antigo (E/OU para a regra toda). So e lido ao migrar regras salvas
+    em versoes anteriores; hoje cada condicao tem o seu proprio conectivo."""
+    ALL = "all"
+    ANY = "any"
+
+
+class Connector(str, Enum):
+    """Como a condicao se liga ao resultado acumulado das linhas anteriores (da esquerda
+    para a direita, sem precedencia). Na 1a linha, 'nao' apenas nega a condicao."""
+    AND = "and"          # E
+    OR = "or"            # OU
+    AND_NOT = "and_not"  # Nao      (E ... NAO)
+    OR_NOT = "or_not"    # Se Nao   (OU ... NAO)
+
+
 @dataclass(frozen=True)
 class Condition:
     field: Field
     operator: Operator
     value: str
+    connector: Connector = Connector.AND
     _parsed: object = dc_field(init=False, repr=False, compare=False, default=None)
 
     def __post_init__(self) -> None:
@@ -97,26 +114,43 @@ class Condition:
         return age >= parsed if op is Operator.OLDER_THAN else age < parsed
 
 
-class MatchMode(str, Enum):
-    ALL = "all"   # E: todas as condicoes precisam ser verdadeiras
-    ANY = "any"   # OU: basta uma condicao ser verdadeira
-
-
 class RuleAction(str, Enum):
     MOVE = "move"
     IGNORE = "ignore"   # funciona como filtro: mantem o arquivo no lugar
 
 
+_DRIVE_PATH = re.compile(r"^[A-Za-z]:/")
+_DRIVE_ONLY = re.compile(r"^[A-Za-z]:")
+
+
+def is_absolute_destination(template: str) -> bool:
+    """True para destinos com letra de unidade (ex.: D:\\Meus Arquivos\\Trabalho)."""
+    return bool(_DRIVE_PATH.match(template.strip().replace("\\", "/")))
+
+
 def validate_destination_template(template: str) -> str:
-    """Valida e normaliza um destino relativo, ex.: 'Contratos/{ano}'."""
+    """Valida e normaliza o destino de uma regra.
+
+    Aceita caminho relativo a pasta organizada ('Contratos/{ano}') ou absoluto com letra
+    de unidade ('D:/Meus Arquivos/Trabalho/{ano}'). Variaveis: {ano}, {mes}, {ext}."""
     text = template.strip().replace("\\", "/")
-    if not text or text.startswith("/"):
-        raise RuleConfigError("O destino deve ser um caminho relativo (ex.: Contratos/{ano}).")
+    if not text:
+        raise RuleConfigError("Informe o destino (ex.: Contratos/{ano} ou D:\\Arquivos\\Trabalho).")
+    absolute = bool(_DRIVE_PATH.match(text))
+    if not absolute and (text.startswith("/") or _DRIVE_ONLY.match(text)):
+        raise RuleConfigError(
+            "Use um caminho relativo (Contratos/{ano}) ou completo com a unidade (D:\\Pasta). "
+            "Caminhos de rede (\\\\servidor) não são aceitos: use uma letra de unidade.")
     text = text.rstrip("/")
     probe = text.replace("{ano}", "2000").replace("{mes}", "01").replace("{ext}", "EXT")
     if "{" in probe or "}" in probe:
         raise RuleConfigError("Variável desconhecida. Use apenas {ano}, {mes} e {ext}.")
-    for segment in probe.split("/"):
+    segments = probe.split("/")
+    if absolute:
+        segments = segments[1:]  # remove "D:"
+        if not segments:
+            raise RuleConfigError("Escolha uma pasta dentro da unidade (a raiz do disco não é permitida).")
+    for segment in segments:
         if segment.strip() in ("", ".", ".."):
             raise RuleConfigError("Destino inválido: não use '..', '.' ou segmentos vazios.")
         try:
@@ -133,7 +167,6 @@ class Rule:
     action: RuleAction = RuleAction.MOVE
     destination: str = ""
     enabled: bool = True
-    match_mode: MatchMode = MatchMode.ALL
 
     def __post_init__(self) -> None:
         name = self.name.strip()
@@ -149,8 +182,22 @@ class Rule:
             object.__setattr__(self, "destination", "")
 
     def matches(self, item: FileItem, now: float) -> bool:
-        results = (c.matches(item, now) for c in self.conditions)
-        return any(results) if self.match_mode is MatchMode.ANY else all(results)
+        result = False
+        for index, condition in enumerate(self.conditions):
+            value = condition.matches(item, now)
+            connector = condition.connector
+            negated = connector in (Connector.AND_NOT, Connector.OR_NOT)
+            if index == 0:
+                result = (not value) if negated else value
+            elif connector is Connector.AND:
+                result = result and value
+            elif connector is Connector.OR:
+                result = result or value
+            elif connector is Connector.AND_NOT:
+                result = result and not value
+            else:  # OR_NOT
+                result = result or not value
+        return result
 
     def resolve_destination(self, item: FileItem) -> str:
         try:

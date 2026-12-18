@@ -224,3 +224,16 @@ def test_settings_roundtrip_clamp_and_corruption(tmp_path):
     conn.execute("UPDATE settings SET value = '{nao json' WHERE key = ?", (SqliteSettingsRepository.KEY,))
     conn.commit()
     assert repo.load() == AppSettings()
+
+
+def test_theme_setting_roundtrip_and_invalid_value_falls_back_to_auto():
+    db = Database(":memory:")
+    repo = SqliteSettingsRepository(db)
+    assert repo.load().theme == "auto"
+    repo.save(AppSettings(theme="dark"))
+    assert repo.load().theme == "dark"
+    conn = db.connect()
+    conn.execute("UPDATE settings SET value = replace(value, '\"dark\"', '\"neon\"') WHERE key = ?",
+                 (SqliteSettingsRepository.KEY,))
+    conn.commit()
+    assert repo.load().theme == "auto"

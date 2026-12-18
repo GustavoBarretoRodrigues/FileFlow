@@ -51,6 +51,7 @@ class MoveOperation:
     new_path: Path | None = None
     error_message: str | None = None
     backup_path: Path | None = None
+    rule_name: str = ""   # o que decidiu o destino (nome da regra / modo)
 
 
 @dataclass
